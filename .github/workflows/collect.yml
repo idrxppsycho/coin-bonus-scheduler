@@ -2,8 +2,18 @@ name: Collect coin bonus
 
 on:
   schedule:
-    - cron: '*/5 * * * *'
-  workflow_dispatch: {}
+    # Backup only. GitHub runs cron late (often by hours), so the job re-dispatches itself.
+    - cron: '2-59/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: 'Minutes this run keeps checking'
+        required: false
+        default: '330'
+
+permissions:
+  actions: write
+  contents: read
 
 concurrency:
   group: coin-bonus-collect
@@ -12,12 +22,32 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 350
     steps:
-      - name: Trigger cloud collector
+      - name: Check the cloud collector every 5 minutes
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          RUN_MINUTES: ${{ inputs.minutes }}
         run: |
-          curl -fsS --max-time 90 -X POST \
-            -H "Authorization: Bearer $CRON_SECRET" \
-            "https://rocket-coin-collector-3ck6b7-preview.freebuff.site/api/cron"
+          url="https://rocket-coin-collector-3ck6b7-preview.freebuff.site/api/cron"
+          minutes="${RUN_MINUTES:-330}"
+          case "$minutes" in ''|*[!0-9]*) minutes=330 ;; esac
+          end=$(( $(date +%s) + minutes * 60 ))
+          while [ "$(date +%s)" -lt "$end" ]; do
+            printf '%s ' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            curl -sS --max-time 60 -X POST \
+              -H "Authorization: Bearer $CRON_SECRET" \
+              "$url" || echo "request failed"
+            echo
+            sleep 290
+          done
+      - name: Queue the next run
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          curl -fsS --max-time 30 -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/collect.yml/dispatches" \
+            -d '{"ref":"main"}'
