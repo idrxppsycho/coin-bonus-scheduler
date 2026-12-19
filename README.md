@@ -1,2 +1,3 @@
 # coin-bonus-scheduler
-Scheduled trigger for the Rocket Coin Collector hosted site
+
+Retired. This repository is no longer used.
